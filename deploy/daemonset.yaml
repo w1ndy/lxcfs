@@ -34,14 +34,16 @@ spec:
       containers:
         - name: lxcfs
           image: ghcr.io/w1ndy/lxcfs:latest
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           # -l enables loadavg virtualization; --enable-cfs enables CPU quota virtualization.
           args:
             - "-l"
             - "--enable-cfs"
+          # Mount FUSE on a subdirectory (/var/lib/lxcfs/mnt) under the Bidirectional
+          # bind-mount root (/var/lib/lxcfs) so the FUSE mount propagates cleanly to the host.
           env:
             - name: LXCFS_MOUNT_POINT
-              value: /var/lib/lxcfs
+              value: /var/lib/lxcfs/mnt
           securityContext:
             privileged: true
           lifecycle:
@@ -50,13 +52,13 @@ spec:
                 command:
                   - /bin/sh
                   - -c
-                  - fusermount3 -uz /var/lib/lxcfs 2>/dev/null || umount -l /var/lib/lxcfs 2>/dev/null || true
+                  - fusermount3 -uz /var/lib/lxcfs/mnt 2>/dev/null || umount -l /var/lib/lxcfs/mnt 2>/dev/null || true
           livenessProbe:
             exec:
               command:
                 - test
                 - -f
-                - /var/lib/lxcfs/proc/meminfo
+                - /var/lib/lxcfs/mnt/proc/meminfo
             initialDelaySeconds: 5
             periodSeconds: 30
           readinessProbe:
@@ -64,7 +66,7 @@ spec:
               command:
                 - test
                 - -f
-                - /var/lib/lxcfs/proc/meminfo
+                - /var/lib/lxcfs/mnt/proc/meminfo
             initialDelaySeconds: 2
             periodSeconds: 10
           resources:

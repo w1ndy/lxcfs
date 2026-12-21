@@ -1,0 +1,113 @@
+name: Build and Publish LXCFS Image
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=tag
+            type=sha,prefix=sha-,format=short
+
+      - name: Build image for verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: lxcfs:ci-verify
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify LXCFS 6.x binary and runtime dependencies
+        run: |
+          set -euo pipefail
+
+          VERSION="$(docker run --rm --entrypoint /usr/bin/lxcfs lxcfs:ci-verify --version 2>&1 | tr -d '\r\n')"
+          echo "Detected lxcfs --version: ${VERSION}"
+          if [[ ! "${VERSION}" =~ ^6\. ]]; then
+            echo "::error::Expected LXCFS 6.x, got '${VERSION}'"
+            exit 1
+          fi
+
+          ENTRYPOINT_VERSION="$(docker run --rm lxcfs:ci-verify --version 2>&1 | tr -d '\r\n')"
+          echo "Detected entrypoint --version: ${ENTRYPOINT_VERSION}"
+          if [[ "${ENTRYPOINT_VERSION}" != "${VERSION}" ]]; then
+            echo "::error::Entrypoint version '${ENTRYPOINT_VERSION}' did not match '${VERSION}'"
+            exit 1
+          fi
+
+          docker run --rm --entrypoint /bin/sh lxcfs:ci-verify -eu -c '
+            test -x /usr/bin/lxcfs
+            test -f /usr/lib/lxcfs/liblxcfs.so
+            test -x /usr/local/bin/entrypoint.sh
+            fusermount3 --version
+            umount --version
+            ! ldd /usr/bin/lxcfs /usr/lib/lxcfs/liblxcfs.so | grep -q "not found"
+            ! command -v gcc >/dev/null 2>&1
+            ! command -v meson >/dev/null 2>&1
+          '
+
+          echo "LXCFS_VERIFIED_VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Push image to GHCR
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+
+      - name: Print published image details
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "Verified LXCFS version: ${LXCFS_VERIFIED_VERSION}"
+          echo "Published digest: ${{ steps.push.outputs.digest }}"
+          echo "Published tags:"
+          echo "${{ steps.meta.outputs.tags }}"

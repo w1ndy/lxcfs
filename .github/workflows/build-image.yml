@@ -49,6 +49,9 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=ref,event=tag
             type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.description=Minimal LXCFS 6.x container image for Kubernetes on Talos Linux (cgroup v2)
+            org.opencontainers.image.licenses=LGPL-2.1-or-later
 
       - name: Build image for verification
         uses: docker/build-push-action@v6
@@ -65,17 +68,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          VERSION="$(docker run --rm --entrypoint /usr/bin/lxcfs lxcfs:ci-verify --version 2>&1 | tr -d '\r\n')"
-          echo "Detected lxcfs --version: ${VERSION}"
+          RAW_VERSION="$(docker run --rm --entrypoint /usr/bin/lxcfs lxcfs:ci-verify --version 2>&1 | tr -d '\r\n')"
+          VERSION="${RAW_VERSION//\"/}"
+          echo "Detected lxcfs --version: ${RAW_VERSION} (parsed: ${VERSION})"
           if [[ ! "${VERSION}" =~ ^6\. ]]; then
-            echo "::error::Expected LXCFS 6.x, got '${VERSION}'"
+            echo "::error::Expected LXCFS 6.x, got '${RAW_VERSION}'"
             exit 1
           fi
 
-          ENTRYPOINT_VERSION="$(docker run --rm lxcfs:ci-verify --version 2>&1 | tr -d '\r\n')"
-          echo "Detected entrypoint --version: ${ENTRYPOINT_VERSION}"
+          RAW_ENTRYPOINT_VERSION="$(docker run --rm lxcfs:ci-verify --version 2>&1 | tr -d '\r\n')"
+          ENTRYPOINT_VERSION="${RAW_ENTRYPOINT_VERSION//\"/}"
+          echo "Detected entrypoint --version: ${RAW_ENTRYPOINT_VERSION} (parsed: ${ENTRYPOINT_VERSION})"
           if [[ "${ENTRYPOINT_VERSION}" != "${VERSION}" ]]; then
-            echo "::error::Entrypoint version '${ENTRYPOINT_VERSION}' did not match '${VERSION}'"
+            echo "::error::Entrypoint version '${RAW_ENTRYPOINT_VERSION}' did not match '${RAW_VERSION}'"
             exit 1
           fi
 
